@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>New Releases</title>
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Releases">
+<meta name="theme-color" content="#0f0f11">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+:root { --bg:#0f0f11; --fg:#f2f2f4; --sub:#b4b4bb; --muted:#7d7d86; --tile:#1c1c20;
+        --bc:#1da0c3; --am:#fa2d48; }
+@media (prefers-color-scheme: light) {
+  :root { --bg:#fafafa; --fg:#141416; --sub:#45454c; --muted:#85858d; --tile:#e9e9ec; }
+}
+* { box-sizing:border-box; margin:0; }
+body { background:var(--bg); color:var(--fg);
+       font:14px/1.3 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+       -webkit-text-size-adjust:100%; }
+header { position:sticky; top:0; z-index:1; display:flex; align-items:flex-end; gap:12px;
+         padding:calc(env(safe-area-inset-top) + 14px) 16px 10px;
+         background:color-mix(in srgb, var(--bg) 88%, transparent);
+         -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); }
+header div { flex:1; min-width:0; }
+h1 { font-size:26px; font-weight:700; letter-spacing:-.02em; }
+#status { color:var(--muted); font-size:12px; margin-top:2px; }
+#refresh { width:44px; height:44px; border:0; border-radius:22px; background:var(--tile);
+           color:var(--fg); display:grid; place-items:center; }
+#refresh svg { width:20px; height:20px; }
+#refresh.spin svg { animation:spin .9s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+main { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr));
+       gap:22px 12px; padding:8px 16px 24px; }
+.card { display:flex; flex-direction:column; min-width:0; }
+.cover { display:block; aspect-ratio:1; border-radius:6px; overflow:hidden;
+         background:var(--tile); margin-bottom:8px; }
+.cover img { width:100%; height:100%; object-fit:cover; display:block; }
+.artist { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.title { color:var(--sub); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+         overflow:hidden; }
+.label { color:var(--muted); font-size:12px; margin-top:3px; min-height:15px;
+         white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.date { color:var(--muted); font-size:11px; margin-top:1px; }
+.btns { display:flex; gap:6px; margin-top:auto; padding-top:9px; }
+.btn { flex:1; min-width:0; text-align:center; font-size:12px; font-weight:600; padding:7px 2px;
+       border-radius:7px; text-decoration:none; color:#fff; white-space:nowrap; }
+.btn.bc { background:var(--bc); }
+.btn.apple { background:var(--am); }
+.btn.apple.search { font-size:11px; letter-spacing:-.01em; background:transparent; color:var(--am);
+                    box-shadow:inset 0 0 0 1.5px var(--am); }
+.note { padding:28px 16px; color:var(--sub); max-width:520px; }
+.note h2 { font-size:18px; color:var(--fg); margin-bottom:8px; }
+.note p { margin-bottom:14px; line-height:1.45; }
+.note input { width:100%; font:16px -apple-system, sans-serif; padding:12px; border-radius:10px;
+              border:1px solid var(--muted); background:var(--tile); color:var(--fg); }
+.note button { margin-top:12px; font:600 16px -apple-system, sans-serif; padding:12px 18px;
+               border:0; border-radius:10px; background:var(--bc); color:#fff; }
+.note .err { color:var(--am); }
+footer { padding:0 16px calc(env(safe-area-inset-bottom) + 28px); }
+footer button { border:0; background:none; color:var(--muted); font-size:12px; padding:10px 0;
+                text-decoration:underline; }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>New Releases</h1><p id="status"></p></div>
+  <button id="refresh" aria-label="Refresh" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+  </button>
+</header>
+<div id="view"></div>
+<footer><button id="change" hidden>Change feed link</button></footer>
+<script>
+{
+  const FEED_KEY = 'releases.feedUrl', CACHE_KEY = 'releases.cache';
+  const STALE_MS = 15 * 60 * 1000;
+  const view = document.getElementById('view');
+  const status = document.getElementById('status');
+  const refreshBtn = document.getElementById('refresh');
+  const changeBtn = document.getElementById('change');
+  let lastFetch = 0, loading = false;
+
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+    del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+  };
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const safeUrl = u => /^https:\/\/[^\s"<>]+$/.test(String(u || '')) ? String(u) : '';
+  const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const thisYear = String(new Date().getFullYear());
+  function shortDate(iso) {
+    const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return '';
+    return MONTHS[m[2] - 1] + ' ' + Number(m[3]) + (m[1] === thisYear ? '' : ', ' + m[1]);
+  }
+
+  function card(r) {
+    const bandcamp = safeUrl(r.bandcampUrl);
+    if (!bandcamp) return '';
+    const apple = safeUrl(r.appleMusicUrl);
+    const search = safeUrl(r.appleSearchUrl);
+    const cover = safeUrl(r.coverUrl), small = safeUrl(r.coverSmallUrl);
+    const appleBtn = apple
+      ? '<a class="btn apple" target="_blank" rel="noopener" href="' + esc(apple) + '">Apple Music</a>'
+      : search
+        ? '<a class="btn apple search" target="_blank" rel="noopener" href="' + esc(search) + '">Search Apple</a>'
+        : '';
+    return '<article class="card">' +
+      '<a class="cover" target="_blank" rel="noopener" href="' + esc(bandcamp) + '">' +
+        (cover || small ? '<img loading="lazy" alt="" src="' + esc(cover || small) +
+          '" data-small="' + esc(small) + '">' : '') + '</a>' +
+      '<div class="artist">' + esc(r.artist) + '</div>' +
+      '<div class="title">' + esc(r.title) + '</div>' +
+      '<div class="label">' + esc(r.label) + '</div>' +
+      '<div class="date">' + esc(shortDate(r.releaseDate)) + '</div>' +
+      '<div class="btns"><a class="btn bc" target="_blank" rel="noopener" href="' +
+        esc(bandcamp) + '">Bandcamp</a>' + appleBtn + '</div>' +
+    '</article>';
+  }
+
+  function render(data) {
+    const list = Array.isArray(data && data.releases) ? data.releases : [];
+    view.innerHTML = list.length
+      ? '<main>' + list.map(card).join('') + '</main>'
+      : '<div class="note"><p>No releases in the feed yet.</p></div>';
+    // Fall back to the small cover if the large one is missing
+    view.querySelectorAll('img[data-small]').forEach(img => {
+      img.addEventListener('error', () => {
+        if (img.dataset.small && img.src !== img.dataset.small) img.src = img.dataset.small;
+      }, { once: true });
+    });
+    setStatus(data, '');
+  }
+
+  function setStatus(data, extra) {
+    const n = data && Array.isArray(data.releases) ? data.releases.length : 0;
+    const newest = data && data.newestEmail ? shortDate(data.newestEmail) : '';
+    status.textContent = n + ' releases' + (newest ? ' · newest ' + newest : '') +
+      (extra ? ' · ' + extra : '');
+  }
+
+  function showSetup(message) {
+    refreshBtn.hidden = true;
+    changeBtn.hidden = true;
+    status.textContent = '';
+    view.innerHTML = '<form class="note" id="setup"><h2>Connect your feed</h2>' +
+      (message ? '<p class="err">' + esc(message) + '</p>' : '') +
+      '<p>Paste your feed link. It starts with https://script.google.com and ends with ?key= ' +
+      'followed by your key.</p>' +
+      '<input id="feed" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" ' +
+      'placeholder="https://script.google.com/macros/s/…/exec?key=…">' +
+      '<button type="submit">Save</button></form>';
+    const input = document.getElementById('feed');
+    input.value = store.get(FEED_KEY) || '';
+    document.getElementById('setup').addEventListener('submit', ev => {
+      ev.preventDefault();
+      const url = input.value.trim();
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec\?key=\w+$/.test(url)) {
+        showSetup('That doesn’t look like a feed link. Check it ends with ?key= and your key.');
+        return;
+      }
+      store.set(FEED_KEY, url);
+      start();
+    });
+  }
+
+  async function refresh() {
+    const url = store.get(FEED_KEY);
+    if (!url || loading) return;
+    loading = true;
+    refreshBtn.classList.add('spin');
+    const cached = readCache();
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      const data = await res.json();
+      if (data && data.error) {
+        showSetup('The feed refused this link. The key may be wrong or replaced.');
+        return;
+      }
+      lastFetch = Date.now();
+      store.set(CACHE_KEY, JSON.stringify(data));
+      render(data);
+    } catch (e) {
+      if (cached) setStatus(cached, 'offline, showing saved list');
+      else view.innerHTML = '<div class="note"><h2>Couldn’t load the feed</h2>' +
+        '<p>Check your connection and tap refresh.</p></div>';
+    } finally {
+      loading = false;
+      refreshBtn.classList.remove('spin');
+    }
+  }
+
+  function readCache() {
+    try { return JSON.parse(store.get(CACHE_KEY) || 'null'); } catch (e) { return null; }
+  }
+
+  function start() {
+    if (!store.get(FEED_KEY)) { showSetup(''); return; }
+    refreshBtn.hidden = false;
+    changeBtn.hidden = false;
+    const cached = readCache();
+    if (cached) render(cached);
+    else view.innerHTML = '<div class="note"><p>Loading…</p></div>';
+    refresh();
+  }
+
+  refreshBtn.addEventListener('click', refresh);
+  changeBtn.addEventListener('click', () => showSetup(''));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - lastFetch > STALE_MS) refresh();
+  });
+  start();
+}
+</script>
+</body>
+</html>
